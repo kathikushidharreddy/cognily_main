@@ -1,0 +1,4 @@
+"""
+Cognily backend root package.
+"""
+

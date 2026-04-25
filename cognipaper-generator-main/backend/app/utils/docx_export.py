@@ -1,0 +1,220 @@
+"""
+DOCX export utility for generated papers.
+"""
+
+import os
+import tempfile
+from typing import List, Dict, Any
+
+try:
+    from docx import Document
+    from docx.shared import Inches, Pt
+    from docx.enum.text import WD_PARAGRAPH_ALIGNMENT
+    DOCX_AVAILABLE = True
+except ImportError:
+    DOCX_AVAILABLE = False
+
+from ..models import GeneratedPaper
+
+
+def generate_docx(paper: GeneratedPaper) -> str:
+    """
+    Generate a professional DOCX file for the given paper with enhanced formatting.
+    Returns the file path.
+    """
+    if not DOCX_AVAILABLE:
+        # Fallback: generate a simple text file that can be opened in Word
+        return _generate_text_fallback(paper, "docx")
+
+    doc = Document()
+
+    # Set up styles
+    styles = doc.styles
+
+    # Title style
+    title_style = styles.add_style('PaperTitle', 1)
+    title_style.font.size = Pt(16)
+    title_style.font.bold = True
+    title_style.paragraph_format.alignment = WD_PARAGRAPH_ALIGNMENT.CENTER
+    title_style.paragraph_format.space_after = Pt(20)
+
+    # Section header style
+    section_style = styles.add_style('SectionHeader', 2)
+    section_style.font.size = Pt(14)
+    section_style.font.bold = True
+    section_style.paragraph_format.space_before = Pt(15)
+    section_style.paragraph_format.space_after = Pt(10)
+
+    # Question style
+    question_style = styles.add_style('Question', 1)
+    question_style.font.size = Pt(11)
+    question_style.paragraph_format.space_after = Pt(8)
+
+    # Metadata style
+    meta_style = styles.add_style('Metadata', 1)
+    meta_style.font.size = Pt(9)
+    meta_style.font.italic = True
+    meta_style.font.color.rgb = None  # Default color
+    meta_style.paragraph_format.space_after = Pt(12)
+
+    # Title
+    title = doc.add_paragraph(paper.title, style='PaperTitle')
+
+    # Paper information table
+    info_table = doc.add_table(rows=2, cols=3)
+    info_table.style = 'Table Grid'
+
+    # Header row
+    hdr_cells = info_table.rows[0].cells
+    hdr_cells[0].text = "Subject"
+    hdr_cells[1].text = "Total Marks"
+    hdr_cells[2].text = "Total Questions"
+
+    # Data row
+    data_cells = info_table.rows[1].cells
+    data_cells[0].text = getattr(paper, 'blueprint', {}).get('subject', 'N/A')
+    data_cells[1].text = str(paper.total_marks)
+    data_cells[2].text = str(len(paper.selected_questions or []))
+
+    # Add spacing
+    doc.add_paragraph("")
+
+    # Instructions
+    instructions = doc.add_paragraph()
+    instructions.add_run("Instructions:").bold = True
+    instructions.add_run("\n• Attempt all questions")
+    instructions.add_run("\n• Marks are indicated against each question")
+    instructions.add_run("\n• Write your answers clearly and concisely")
+
+    # Group questions by section
+    questions = paper.selected_questions or []
+    sections = {}
+
+    for q in questions:
+        section = q.get("section", "General")
+        if section not in sections:
+            sections[section] = []
+        sections[section].append(q)
+
+    # Bloom's descriptions for better understanding
+    bloom_descriptions = {
+        "L1": "Remember", "L2": "Understand", "L3": "Apply",
+        "L4": "Analyze", "L5": "Evaluate", "L6": "Create"
+    }
+
+    # Add sections
+    for section_name, section_questions in sections.items():
+        # Section header
+        doc.add_paragraph(f"Section {section_name}", style='SectionHeader')
+
+        # Section info if available
+        section_info = getattr(paper, 'blueprint', {}).get('sections', [])
+        section_data = next((s for s in section_info if s.get('name') == section_name), None)
+        if section_data:
+            section_para = doc.add_paragraph()
+            section_para.add_run(f"Questions: {len(section_questions)} | ").italic = True
+            section_para.add_run(f"Marks per question: {section_data.get('marks_each', 'N/A')}").italic = True
+
+        for i, q in enumerate(section_questions, 1):
+            # Question number and text
+            question_para = doc.add_paragraph(style='Question')
+            question_para.add_run(f"Q{i}. ").bold = True
+            question_para.add_run(q["question_text"])
+
+            # Metadata (Bloom, Difficulty, Marks)
+            meta_para = doc.add_paragraph(style='Metadata')
+            bloom_level = q.get("bloom", "")
+            difficulty = q.get("difficulty", "")
+            marks = q.get("marks", "")
+
+            meta_parts = []
+            if bloom_level:
+                bloom_desc = bloom_descriptions.get(bloom_level, bloom_level)
+                meta_parts.append(f"Bloom: {bloom_level} ({bloom_desc})")
+            if difficulty:
+                meta_parts.append(f"Difficulty: {difficulty}")
+            if marks:
+                meta_parts.append(f"Marks: {marks}")
+
+            meta_para.add_run(" | ".join(meta_parts))
+
+            # Add some space between questions
+            doc.add_paragraph("")
+
+    # Add footer with generation info
+    doc.add_paragraph("")
+    footer = doc.add_paragraph()
+    footer.add_run("Generated by CogniPaper Generator").italic = True
+    footer.add_run(f" | {len(questions)} questions").italic = True
+
+    # Save to temporary file
+    with tempfile.NamedTemporaryFile(delete=False, suffix='.docx') as tmp:
+        doc.save(tmp.name)
+        return tmp.name
+
+
+def _generate_text_fallback(paper: GeneratedPaper, format_type: str) -> str:
+    """
+    Generate a formatted text file as fallback when DOCX/PDF libraries are not available.
+    This creates a .txt file that can be opened in Word or converted to DOCX.
+    """
+    content = []
+
+    # Title
+    content.append("=" * 60)
+    content.append(f"QUESTION PAPER: {paper.title}")
+    content.append("=" * 60)
+    content.append("")
+
+    # Paper information
+    blueprint = getattr(paper, 'blueprint', {}) or {}
+    subject = blueprint.get('subject', 'N/A')
+    content.append(f"Subject: {subject}")
+    content.append(f"Total Marks: {paper.total_marks}")
+    content.append(f"Total Questions: {len(paper.selected_questions or [])}")
+    content.append("")
+
+    # Instructions
+    content.append("INSTRUCTIONS:")
+    content.append("• Attempt all questions")
+    content.append("• Marks are indicated against each question")
+    content.append("• Write your answers clearly and concisely")
+    content.append("")
+
+    # Group questions by section
+    questions = paper.selected_questions or []
+    sections = {}
+
+    for q in questions:
+        section = q.get("section", "General")
+        if section not in sections:
+            sections[section] = []
+        sections[section].append(q)
+
+    # Output sections
+    for section_name, section_questions in sections.items():
+        content.append(f"SECTION {section_name.upper()}")
+        content.append("-" * 40)
+
+        for i, q in enumerate(section_questions, 1):
+            question_text = q.get("question_text", "")
+            marks = q.get("marks", 0)
+            bloom = q.get("bloom", "")
+            difficulty = q.get("difficulty", "")
+
+            content.append(f"Q{i}. {question_text}")
+            content.append(f"   [{marks} marks] [{bloom}] [{difficulty}]")
+            content.append("")
+
+        content.append("")
+
+    # Footer
+    content.append("=" * 60)
+    content.append("Generated by Cognily Question Paper Generator")
+    content.append("=" * 60)
+
+    # Save to temporary file
+    suffix = '.txt' if format_type == 'docx' else '.txt'
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix, mode='w', encoding='utf-8') as tmp:
+        tmp.write('\n'.join(content))
+        return tmp.name
